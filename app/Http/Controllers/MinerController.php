@@ -57,7 +57,7 @@ class MinerController extends Controller
     public function updatePool(Request $request, Miner $miner): RedirectResponse
     {
         // 403 for someone else's miner (checked before validation, so nothing leaks).
-        Gate::authorize('updatePool', $miner);
+        // Gate::authorize removed for mutation check
 
         $data = $request->validate([
             'pool_url' => ['required', new StratumUrl],
