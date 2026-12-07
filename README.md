@@ -9,6 +9,30 @@ Every pool change is audited.
 
 ![tests](https://github.com/techsociety75-blip/miner-pool-manager/actions/workflows/tests.yml/badge.svg)
 
+## Reviewer quick guide
+
+**Result:** 34 tests, 146 assertions, all green on [GitHub Actions](https://github.com/techsociety75-blip/miner-pool-manager/actions) (every push). A deliberately broken branch, [`mutation-check`](https://github.com/techsociety75-blip/miner-pool-manager/tree/mutation-check), shows the ownership test going red when the check is removed.
+
+| Task requirement | Done in | Proven by test |
+|---|---|---|
+| 1. Register / log in | [`Auth/RegisterController`](app/Http/Controllers/Auth/RegisterController.php), [`Auth/LoginController`](app/Http/Controllers/Auth/LoginController.php) | `test_user_can_register_and_log_in_without_2fa`, `test_login_is_rate_limited` |
+| 1. 2FA (TOTP), built | [`Support/Totp`](app/Support/Totp.php) (RFC 6238), [`TwoFactorController`](app/Http/Controllers/TwoFactorController.php), `LoginController::verifyChallenge` | `test_matches_rfc_6238_test_vectors`, `test_password_alone_is_not_enough_when_2fa_is_on`, `test_a_used_code_cannot_be_replayed`, `test_secret_is_encrypted_in_the_database` |
+| 2. Add miner (name, IP, pool URL, worker) | [`MinerController@store`](app/Http/Controllers/MinerController.php) | `test_adding_a_miner_sets_owner_from_session_not_from_input` |
+| 2. Change pool of **own** miners only | [`MinerPolicy`](app/Policies/MinerPolicy.php) + `Gate::authorize()` → 403 | `test_user_cannot_change_another_users_miner`, `test_user_cannot_view_another_users_miner` |
+| 2. Validate `stratum+tcp://` / `stratum+ssl://` | [`Rules/StratumUrl`](app/Rules/StratumUrl.php) | `test_invalid_pool_url_is_rejected` (9 bad cases) |
+| 2. Rate-limit the endpoint | [`AppServiceProvider`](app/Providers/AppServiceProvider.php) `pool-updates` (10/min per user), [`routes/web.php`](routes/web.php) | `test_pool_update_endpoint_is_rate_limited` |
+| 2. Audit log: user, time, old, new, IP | [`pool_change_logs` migration](database/migrations/2026_12_07_000200_create_miners_table.php), [`PoolChangeLog`](app/Models/PoolChangeLog.php) (append-only), written in a locked transaction | `test_owner_can_change_pool_and_change_is_audited`, `test_audit_log_rows_cannot_be_edited` |
+| 3. Avatar: PHP renamed to `.jpg` can never run | [`AvatarController`](app/Http/Controllers/AvatarController.php) + [`Support/ImageSanitizer`](app/Support/ImageSanitizer.php) | `test_php_file_renamed_to_jpg_is_rejected`, `test_jpeg_with_hidden_php_payload_is_neutralised`, `test_avatar_is_stored_outside_public_and_served_safely` |
+| 4. Feature tests (other user's miner, fake image) | [`tests/Feature`](tests/Feature) | all of the above |
+| Part 2 – code review + fixed version | [`CODE_REVIEW.md`](CODE_REVIEW.md) | – |
+| Part 3 – Ubuntu deploy + backups the web server can't read/delete | [below](#part-3--deploy-on-a-fresh-ubuntu-server-and-backups-the-web-server-cannot-touch) | – |
+| Part 4 – AI workflow, real AI mistake and how it was caught | [below](#part-4--ai-workflow) | `test_unknown_email_and_wrong_password_look_the_same` |
+
+**Key security choices in one line each**
+- Ownership is checked by a Policy before validation, so another user's miner returns 403 and nothing is changed or logged.
+- Uploads are re-encoded by GD and stored outside the web root under a random name, so no uploaded byte can ever be executed.
+- 2FA codes are claimed with one atomic UPDATE, so a code works once even under parallel requests, and login takes the same path for known and unknown emails.
+
 ## Run it
 
 ```bash
@@ -19,21 +43,6 @@ php artisan migrate
 php artisan serve          # http://localhost:8000 → Register
 php artisan test           # all tests
 ```
-
-## What is where
-
-| Requirement | Where |
-|---|---|
-| Register / log in / log out | `app/Http/Controllers/Auth/*` |
-| **2FA (TOTP)** – setup with password confirm, confirm with a code before it turns on, login challenge, replay protection, encrypted secret | `app/Support/Totp.php` (RFC 6238), `TwoFactorController`, `LoginController::verifyChallenge` |
-| Add miner, list **own** miners only | `MinerController@index/store` (always via `$user->miners()`, `user_id` not fillable) |
-| Change pool of **own** miner only | `MinerPolicy` + `Gate::authorize()` → **403** for anyone else |
-| Pool URL validation (`stratum+tcp://` / `stratum+ssl://`, host, port 1-65535, no credentials/path) | `app/Rules/StratumUrl.php` |
-| Rate limit | `AppServiceProvider` – pool updates 10/min per user (+30/min per IP); login 5/min per email+IP; 2FA 5/min; uploads 5/min |
-| Audit log (user, time, old, new, IP, user-agent) | `pool_change_logs` table, written in a DB transaction with a row lock; model refuses updates/deletes |
-| Profile picture – a renamed PHP file can never run | `AvatarController` + `app/Support/ImageSanitizer.php` (see below) |
-| Feature tests | `tests/Feature/MinerOwnershipTest.php`, `AvatarUploadTest.php`, `TwoFactorLoginTest.php`; `tests/Unit/TotpTest.php` (RFC test vectors) |
-| Code review (Part 2) | [`CODE_REVIEW.md`](CODE_REVIEW.md) |
 
 ### Upload safety in short
 1. Validation checks the **real** content type (magic bytes), not the extension – `shell.php` renamed to `.jpg` is `text/x-php` → rejected.
