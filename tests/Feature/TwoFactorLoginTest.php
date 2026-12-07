@@ -77,6 +77,18 @@ class TwoFactorLoginTest extends TestCase
         $this->assertGuest();
     }
 
+    public function test_2fa_turned_off_during_login_fails_cleanly_not_500(): void
+    {
+        $user = $this->userWith2fa();
+        $code = Totp::code($user->two_factor_secret);
+        $this->post('/login', ['email' => $user->email, 'password' => 'correct-horse-123']);
+
+        $user->forceFill(['two_factor_secret' => null, 'two_factor_confirmed_at' => null])->save();
+
+        $this->post('/two-factor-challenge', ['code' => $code])->assertSessionHasErrors('code');
+        $this->assertGuest();
+    }
+
     public function test_enabling_2fa_requires_a_valid_code(): void
     {
         $user = User::factory()->create(['password' => 'correct-horse-123']);

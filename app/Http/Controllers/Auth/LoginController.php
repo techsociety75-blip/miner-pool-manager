@@ -79,14 +79,19 @@ class LoginController extends Controller
         }
 
         $user = User::findOrFail($userId);
-        $step = Totp::verify($user->two_factor_secret, $request->input('code'));
+        $step = $user->hasTwoFactorEnabled()
+            ? Totp::verify($user->two_factor_secret, $request->input('code'))
+            : null;
 
-        // Reject wrong codes and re-use of an already accepted code (replay).
-        if ($step === null || ($user->two_factor_last_step !== null && $step <= $user->two_factor_last_step)) {
+        // Claim the time-step in ONE atomic UPDATE: a wrong code, a re-used code,
+        // or the slower of two parallel requests with the same code all get 0 rows.
+        $claimed = $step !== null && User::whereKey($user->id)
+            ->where(fn ($q) => $q->whereNull('two_factor_last_step')->orWhere('two_factor_last_step', '<', $step))
+            ->update(['two_factor_last_step' => $step]) === 1;
+
+        if (! $claimed) {
             throw ValidationException::withMessages(['code' => 'The code is invalid.']);
         }
-
-        $user->forceFill(['two_factor_last_step' => $step])->save();
 
         $remember = (bool) $request->session()->pull('login.remember', false);
         $request->session()->forget(['login.id', 'login.expires']);

@@ -98,7 +98,6 @@ public function update(Request $request): RedirectResponse
     $request->validate([
         'avatar' => ['required', 'file', 'max:2048',
                      'mimes:jpg,jpeg,png,webp',                    // checks real content, not the name
-                     'mimetypes:image/jpeg,image/png,image/webp',
                      'dimensions:min_width=32,min_height=32,max_width=4000,max_height=4000'],
     ]);
 

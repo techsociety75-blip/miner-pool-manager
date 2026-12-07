@@ -38,9 +38,6 @@ class ImageSanitizer
         imagejpeg($dst, null, 85);
         $out = (string) ob_get_clean();
 
-        imagedestroy($src);
-        imagedestroy($dst);
-
         return $out !== '' ? $out : null;
     }
 }

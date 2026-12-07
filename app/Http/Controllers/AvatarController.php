@@ -37,7 +37,6 @@ class AvatarController extends Controller
                 'file',
                 'max:2048', // KB
                 'mimes:jpg,jpeg,png,webp',
-                'mimetypes:image/jpeg,image/png,image/webp',
                 'dimensions:min_width=32,min_height=32,max_width=4000,max_height=4000',
             ],
         ]);
