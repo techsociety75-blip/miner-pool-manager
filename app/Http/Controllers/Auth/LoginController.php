@@ -8,7 +8,9 @@ use App\Support\Totp;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -29,7 +31,12 @@ class LoginController extends Controller
 
         $user = User::where('email', $credentials['email'])->first();
 
-        if (! $user || ! Hash::check($credentials['password'], $user->password)) {
+        // Always run one bcrypt check, even for unknown emails, so the response
+        // time does not reveal which emails are registered (timing side channel).
+        $hash = $user?->password ?? self::dummyHash();
+        $passwordOk = Hash::check($credentials['password'], $hash);
+
+        if (! $user || ! $passwordOk) {
             throw ValidationException::withMessages(['email' => 'These credentials do not match our records.']);
         }
 
@@ -88,6 +95,15 @@ class LoginController extends Controller
         $request->session()->regenerate();
 
         return redirect()->intended(route('miners.index'));
+    }
+
+    /**
+     * Hashed once and cached, so unknown emails cost exactly one bcrypt check –
+     * the same as known ones (a Hash::make per request would make them slower).
+     */
+    private static function dummyHash(): string
+    {
+        return Cache::rememberForever('auth.dummy-hash', fn () => Hash::make(Str::random(40)));
     }
 
     public function destroy(Request $request): RedirectResponse

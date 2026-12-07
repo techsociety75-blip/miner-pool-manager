@@ -101,6 +101,18 @@ class TwoFactorLoginTest extends TestCase
         $this->assertNotSame($user->two_factor_secret, $raw);
     }
 
+    public function test_unknown_email_and_wrong_password_look_the_same(): void
+    {
+        $user = User::factory()->create(['password' => 'correct-horse-123']);
+
+        $wrongPassword = $this->post('/login', ['email' => $user->email, 'password' => 'nope-nope-123']);
+        $unknownEmail = $this->post('/login', ['email' => 'nobody@example.com', 'password' => 'nope-nope-123']);
+
+        $wrongPassword->assertSessionHasErrors(['email' => 'These credentials do not match our records.']);
+        $unknownEmail->assertSessionHasErrors(['email' => 'These credentials do not match our records.']);
+        $this->assertGuest();
+    }
+
     public function test_login_is_rate_limited(): void
     {
         $user = User::factory()->create();

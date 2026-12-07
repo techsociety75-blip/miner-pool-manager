@@ -7,7 +7,7 @@ Every pool change is audited.
 - Laravel 13 (task asked for 11+), PHP 8.3, SQLite by default (MySQL/Postgres work too)
 - No auth/2FA packages – login, registration and TOTP are written by hand so the security logic is visible and tested
 
-![tests](../../actions/workflows/tests.yml/badge.svg)
+![tests](https://github.com/techsociety75-blip/miner-pool-manager/actions/workflows/tests.yml/badge.svg)
 
 ## Run it
 
@@ -73,8 +73,22 @@ Tests prove 1–5: `test_php_file_renamed_to_jpg_is_rejected`, `test_jpeg_with_h
 
 ## Part 4 – AI workflow
 
-**Tool:** Claude Code (Anthropic), used to scaffold the code, write tests and review its own output. I reviewed every file, ran checks and steered the security decisions.
+**Tool:** Claude Code (Anthropic) wrote most of the code and tests from the task text. Tests run on GitHub Actions on every push.
 
-**A real example where the AI got it wrong, and how I caught it:** _filled in from the real CI run – see below._
+**A real example where the AI got it wrong, and how it was caught:**
+The first `LoginController::store()` did
+`if (! $user || ! Hash::check($password, $user->password))`. It *looks* correct and every test passed – but when the
+email does not exist, PHP short-circuits and **skips the bcrypt check**, so the response comes back much faster.
+An attacker can time responses to find out which emails are registered (user enumeration), which helps
+credential-stuffing. A security review of the login flow caught it. The fix always runs exactly one bcrypt check
+(against a cached dummy hash for unknown emails), and the AI's *first* fix was wrong too: it called `Hash::make()`
+on every request, which would have made unknown emails *slower* instead of faster. That was caught by asking
+"what does each path cost?" and fixed by caching the dummy hash. A test now also checks that both cases return
+the same error.
 
-**How I work with AI:** I give it the requirements, ask for tests that prove each security requirement, then read the diff and run the tests myself. I never accept "it should work": anything security-related (ownership checks, uploads, 2FA) must have a failing-then-passing test.
+**How the tests were checked:** a passing test only helps if it can fail. As a check, the ownership line
+(`Gate::authorize('updatePool', $miner)`) was deleted on a throw-away branch: CI went red on exactly
+`user cannot change another users miner` (31 passed, 1 failed), then the branch was deleted.
+
+**Rule I follow with AI:** every security requirement needs a test that fails when the protection is removed;
+"it should work" is not accepted.
