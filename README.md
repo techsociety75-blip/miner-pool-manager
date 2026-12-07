@@ -88,7 +88,7 @@ the same error.
 
 **How the tests were checked:** a passing test only helps if it can fail. As a check, the ownership line
 (`Gate::authorize('updatePool', $miner)`) was deleted on a throw-away branch: CI went red on exactly
-`user cannot change another users miner` (31 passed, 1 failed), then the branch was deleted.
+`user cannot change another users miner` (31 passed, 1 failed). That branch, `mutation-check`, is kept so the red run can be seen under Actions.
 
 **Rule I follow with AI:** every security requirement needs a test that fails when the protection is removed;
 "it should work" is not accepted.
