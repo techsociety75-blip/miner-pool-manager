@@ -73,22 +73,38 @@ Tests prove 1–5: `test_php_file_renamed_to_jpg_is_rejected`, `test_jpeg_with_h
 
 ## Part 4 – AI workflow
 
-**Tool:** Claude Code (Anthropic) wrote most of the code and tests from the task text. Tests run on GitHub Actions on every push.
+**Tool:** Claude Code (Anthropic). I used it in two roles:
 
-**A real example where the AI got it wrong, and how it was caught:**
-The first `LoginController::store()` did
-`if (! $user || ! Hash::check($password, $user->password))`. It *looks* correct and every test passed – but when the
-email does not exist, PHP short-circuits and **skips the bcrypt check**, so the response comes back much faster.
-An attacker can time responses to find out which emails are registered (user enumeration), which helps
-credential-stuffing. A security review of the login flow caught it. The fix always runs exactly one bcrypt check
-(against a cached dummy hash for unknown emails), and the AI's *first* fix was wrong too: it called `Hash::make()`
-on every request, which would have made unknown emails *slower* instead of faster. That was caught by asking
-"what does each path cost?" and fixed by caching the dummy hash. A test now also checks that both cases return
-the same error.
+1. **Builder** – to write the code and tests from the task requirements.
+2. **Attacker** – after each part was built, I asked it to *break* the app: "act as an attacker, how
+   would you change someone else's miner / run code through the upload / get past 2FA?" Every attack
+   it suggested became a test that must fail safely:
 
-**How the tests were checked:** a passing test only helps if it can fail. As a check, the ownership line
-(`Gate::authorize('updatePool', $miner)`) was deleted on a throw-away branch: CI went red on exactly
-`user cannot change another users miner` (31 passed, 1 failed). That branch, `mutation-check`, is kept so the red run can be seen under Actions.
+| Attack tried | Result | Test |
+|---|---|---|
+| Change another user's miner by editing the id in the URL (IDOR) | 403, nothing changed, nothing logged | `test_user_cannot_change_another_users_miner` |
+| Send `user_id` in the form to create a miner for someone else | ignored, owner always comes from the session | `test_adding_a_miner_sets_owner_from_session_not_from_input` |
+| `shell.php` renamed to `avatar.jpg` | rejected (real type is `text/x-php`) | `test_php_file_renamed_to_jpg_is_rejected` |
+| Real JPEG with PHP code appended (polyglot) | image re-encoded, payload gone | `test_jpeg_with_hidden_php_payload_is_neutralised` |
+| SVG with JavaScript | rejected | `test_svg_and_html_are_rejected` |
+| Pool URL tricks (`http://`, credentials, paths, bad IP, `javascript:`) | rejected | `test_invalid_pool_url_is_rejected` (9 cases) |
+| Flood the pool endpoint / brute-force the login | 429 after the limit | `test_pool_update_endpoint_is_rate_limited`, `test_login_is_rate_limited` |
+| Log in with password only when 2FA is on; re-use an old 2FA code | blocked | `test_password_alone_is_not_enough_when_2fa_is_on`, `test_a_used_code_cannot_be_replayed` |
+| Edit the audit log to hide a change | refused | `test_audit_log_rows_cannot_be_edited` |
 
-**Rule I follow with AI:** every security requirement needs a test that fails when the protection is removed;
-"it should work" is not accepted.
+**A real example where the AI got it wrong, and how I caught it:**
+The attacker review found a weakness in the AI's *own* login code. The first version did
+`if (! $user || ! Hash::check($password, $user->password))`. It looks correct and all tests passed – but for an
+email that does not exist, PHP skips the bcrypt check, so the reply is much faster. By timing replies an
+attacker can find out which emails are registered (user enumeration). The fix always runs exactly one bcrypt
+check. The AI's **first fix was also wrong**: it called `Hash::make()` on every request, which made unknown
+emails *slower* instead of faster – still a timing leak. I caught that by asking "what does each path cost?"
+and fixed it by caching the dummy hash. A test now checks both cases return the same error.
+
+**How I check the tests themselves:** a test only helps if it can fail. On a throw-away branch
+(`mutation-check`, kept so the red run is visible under Actions) I deleted the ownership check
+(`Gate::authorize('updatePool', $miner)`): CI went red on exactly `user cannot change another users miner`
+(31 passed, 1 failed).
+
+**My rule with AI:** I don't trust code because it looks right. Every security rule needs a test that fails
+when the protection is removed, and I use the AI to attack the code as hard as it builds it.
